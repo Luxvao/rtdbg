@@ -156,18 +156,10 @@ impl TrampolineAllocator {
     }
 
     pub fn fetch_or_alloc(&mut self) -> Result<(&mut MemoryPage, usize), Error> {
-        let slots = self.page_size / self.aligned_size;
-
         for (bitmap, page) in self.pages.iter_mut() {
-            if bitmap.is_all_set() {
-                continue;
-            }
-
-            for i in 0..slots {
-                if bitmap.get(i as usize) == Some(0) {
-                    bitmap
-                        .set(i as usize, 1)
-                        .map_err(|_| Error::UnableToAllocateHook)?;
+            for (i, bit) in bitmap.iter_mut().enumerate() {
+                if !*bit {
+                    *bit = true;
 
                     return Ok((page, i as usize * self.aligned_size as usize));
                 }
@@ -184,7 +176,9 @@ impl TrampolineAllocator {
 
         let page = NativeMemoryProvider::allocate_page(LocationHint::None, PageProtections::RX)?;
 
-        self.pages.push_front((Bits::new(slots as usize), page));
+        self.pages
+            .push_front((Bits::new_with_size(slots as usize), page));
+
         Ok(())
     }
 
@@ -196,9 +190,9 @@ impl TrampolineAllocator {
                 // If we're here then this is the page that contains that particular pointer
                 let slot = (ptr - page.get_ptr() as u64) / self.aligned_size;
 
-                bitmap
-                    .set(slot as usize, 0)
-                    .map_err(|_| Error::UnableToFreeHook)?;
+                *bitmap
+                    .get_mut(slot as usize)
+                    .ok_or(Error::UnableToFreeHook)? = false;
             }
         }
 

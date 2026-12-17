@@ -1,7 +1,13 @@
-use crate::{arch::NativeRelocator, error::Error};
+use std::ops::Range;
+
+use crate::{arch::NativeRelocator, bits::Bits, error::Error};
 
 pub trait Relocator {
-    fn rewrite(opcode: &[u8], old_pc: u64, new_pc: u64) -> Result<Vec<Instruction>, Error>;
+    fn rewrite(
+        instruction: &Instruction,
+        old_pc: u64,
+        new_pc: u64,
+    ) -> Result<Vec<Instruction>, Error>;
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -13,64 +19,43 @@ pub enum RelType {
 
 #[derive(Debug, Clone)]
 pub struct Instruction {
-    pub opcode: Vec<u8>,
-    pub bytes: Vec<u8>,
-    pub rel_type: RelType,
-    pub immediate_offset: usize,
+    pub size: usize,
+    pub data: Bits,
+    pub opcode_range: Range<usize>,
+    pub immediate_range: Range<usize>,
+    pub immediate_signed: bool,
 }
 
 impl Instruction {
     pub fn relocate(&self, old_pc: u64, new_pc: u64) -> Result<Vec<Instruction>, Error> {
-        let rel = match self.rel_type {
-            RelType::Rel32 => i32::from_ne_bytes(
-                self.bytes
-                    .get(self.immediate_offset..self.immediate_offset + size_of::<u32>())
-                    .ok_or(Error::MalformedInstruction)?
-                    .try_into()?,
-            ),
-            RelType::Rel16 => i16::from_ne_bytes(
-                self.bytes
-                    .get(self.immediate_offset..self.immediate_offset + size_of::<u16>())
-                    .ok_or(Error::MalformedInstruction)?
-                    .try_into()?,
-            )
-            .into(),
-            RelType::Rel8 => i32::from(
-                self.bytes
-                    .get(self.immediate_offset)
-                    .ok_or(Error::MalformedInstruction)?
-                    .cast_signed(),
-            ),
-        };
+        NativeRelocator::rewrite(&self, old_pc, new_pc)
+    }
 
-        let target_address = old_pc
-            .checked_add_signed(rel as i64)
-            .ok_or(Error::MalformedInstruction)?;
+    pub fn get_opcode(&self) -> Result<u64, Error> {
+        // self.data
+        // .get(self.opcode_range.clone())
+        // .ok_or(Error::MalformedInstruction)
+        todo!()
+    }
 
-        if let RelType::Rel32 = self.rel_type {
-            // If we're here we can just edit the rel
-            let new_rel: i32 = target_address
-                .checked_signed_diff(new_pc)
-                .ok_or(Error::MalformedInstruction)?
-                .try_into()
-                .map_err(|_| Error::RelocationTooFar)?;
+    pub fn set_opcode(&mut self, opcode: u64) -> Result<(), Error> {
+        // self.data
+        // .set(self.opcode_range.clone(), opcode)
+        // .ok_or(Error::MalformedInstruction)
+        todo!()
+    }
 
-            let new_rel_bytes = new_rel.to_ne_bytes();
+    pub fn get_imm_signed(&self) -> Result<i64, Error> {
+        // self.data
+        // .get_signed(self.immediate_range.clone())
+        // .ok_or(Error::MalformedInstruction)
+        todo!()
+    }
 
-            let mut new_instruction = self.clone();
-
-            if new_instruction.bytes.len() < new_instruction.immediate_offset + 4 {
-                return Err(Error::MalformedInstruction);
-            }
-
-            new_instruction.bytes.splice(
-                new_instruction.immediate_offset..new_instruction.immediate_offset + 4,
-                new_rel_bytes,
-            );
-
-            return Ok(vec![new_instruction]);
-        }
-
-        NativeRelocator::rewrite(&self.opcode, target_address, new_pc)
+    pub fn set_imm_signed(&mut self, imm: i64) -> Result<(), Error> {
+        // self.data
+        // .set_signed(self.immediate_range.clone(), imm)
+        // .ok_or(Error::MalformedInstruction)
+        todo!()
     }
 }

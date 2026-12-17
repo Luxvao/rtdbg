@@ -30,6 +30,7 @@ pub enum Command {
     Unload(Option<u32>, ScriptId),
     Launch(PathBuf),
     Inject(u32),
+    Track(u32),
 
     Rpc(Option<u32>, Rpc),
 }
@@ -46,6 +47,7 @@ pub fn init() -> Result<()> {
         "unload".to_string(),
         "launch".to_string(),
         "inject".to_string(),
+        "track".to_string(),
     ]);
 
     let rtdbg_hinter = RtdbgHinter {};
@@ -97,6 +99,7 @@ fn repl(mut line_editor: Reedline, prompt: DefaultPrompt) -> Result<()> {
                         continue;
                     }
                     Command::Rpc(Some(pid), rpc) => handle_rpc(pid, rpc),
+                    Command::Track(pid) => handle_track(pid),
                     _ => {
                         eprintln!("No PID provided and no process attached!");
                         continue;
@@ -148,6 +151,12 @@ fn handle_launch(path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+fn handle_track(pid: u32) -> Result<(), Error> {
+    *ATTACHED_PID.write().expect("ATTACHED_PID poisoned") = Some(pid);
+
+    Ok(())
+}
+
 fn handle_rpc(pid: u32, rpc: Rpc) -> Result<(), Error> {
     let args = rpc
         .args
@@ -156,12 +165,7 @@ fn handle_rpc(pid: u32, rpc: Rpc) -> Result<(), Error> {
         .collect::<Result<Vec<Value>, Error>>()?;
 
     let resp = interact_remote(pid, |socket| {
-        Ok(run_rpc(
-            socket,
-            &rpc.script_id,
-            rpc.name,
-            serde_json::to_value(args)?,
-        ))
+        Ok(run_rpc(socket, &rpc.script_id, rpc.name, args))
     })??;
 
     println!("{}", resp);
@@ -191,6 +195,10 @@ fn parse_command(cmd: String) -> Result<Command, Error> {
 
     if let Some(cmd) = cmd.strip_prefix("launch") {
         return parse_launch(cmd);
+    }
+
+    if let Some(cmd) = cmd.strip_prefix("track") {
+        return parse_track(cmd);
     }
 
     if let Some(cmd) = cmd.strip_prefix("inject") {
@@ -249,6 +257,10 @@ fn parse_launch(args: &str) -> Result<Command, Error> {
     };
 
     Ok(Command::Launch(path))
+}
+
+fn parse_track(args: &str) -> Result<Command, Error> {
+    Ok(Command::Track(args.trim().parse()?))
 }
 
 fn parse_inject(args: &str) -> Result<Command, Error> {
@@ -331,4 +343,6 @@ pub enum Error {
     RtdbgError(#[from] librtdbg::error::Error),
     #[error("{0}")]
     SerdeJsonError(#[from] serde_json::Error),
+    #[error("{0}")]
+    ParseIntError(#[from] std::num::ParseIntError),
 }

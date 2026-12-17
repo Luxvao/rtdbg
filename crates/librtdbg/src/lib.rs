@@ -2,8 +2,12 @@
 #![feature(const_index)]
 #![feature(const_trait_impl)]
 
+// For proc macros to work
+extern crate self as librtdbg;
+
 use std::sync::atomic::AtomicU64;
 
+pub mod agent;
 pub mod api;
 pub mod arch;
 pub mod bits;

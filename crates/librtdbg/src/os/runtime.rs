@@ -23,9 +23,7 @@ pub trait RuntimeProvider {
     fn prune_inactive_socket(pid: u32) -> bool {
         if Self::connect_socket(pid).is_err() {
             if let Ok(sock_path) = Self::socket_path(pid) {
-                if sock_path.is_file() {
-                    let _ = std::fs::remove_file(sock_path);
-                }
+                let _ = std::fs::remove_file(sock_path);
             }
 
             return true;

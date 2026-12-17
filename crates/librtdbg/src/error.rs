@@ -75,6 +75,10 @@ pub enum Error {
     RelocationTooFar,
     #[error("Tried to relocate an unknown opcode")]
     UnknownOpcode,
+    #[error("Tried to cast Bits to an integer")]
+    BitsCast,
+    #[error("Global agent not set, cannot call standalone RPC")]
+    NoGlobalAgent,
 }
 
 impl<T> From<PoisonError<T>> for Error {

@@ -1,0 +1,2 @@
+[env]
+RTDBG_TRUST_RUNTIME = "1"

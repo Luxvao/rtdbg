@@ -60,10 +60,10 @@ pub fn run_rpc(
     rpc: String,
     input_text: &str,
 ) -> Result<String, Error> {
-    let parameters = if input_text.is_empty() {
-        None
+    let parameters = if input_text.trim().is_empty() {
+        Vec::new()
     } else {
-        Some(serde_json::from_str(input_text)?)
+        serde_json::from_str(input_text)?
     };
 
     let request = Request::RunFunction {

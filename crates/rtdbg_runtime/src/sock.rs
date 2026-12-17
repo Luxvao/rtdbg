@@ -44,20 +44,27 @@ fn handle_client(mut stream: UnixStream) {
             }
         };
 
-        let resp = match request {
-            Request::LoadScript { script } => load_script(script).map_or_else(
-                |e| Response::Error(e.to_string()),
-                |v| Response::LoadSuccess { script_id: v },
-            ),
-            Request::UnloadScript { script_id } => unload_script(script_id)
-                .map_or_else(|e| Response::Error(e.to_string()), |_| Response::Success),
-            Request::RunFunction {
-                script_id,
-                function,
-                arguments: params,
-            } => {
-                if let Some(params) = params {
-                    let params: Array = serde_json::from_value(params).unwrap_or_default();
+        let resp = 'ret_resp: {
+            match request {
+                Request::LoadScript { script } => load_script(script).map_or_else(
+                    |e| Response::Error(e.to_string()),
+                    |v| Response::LoadSuccess { script_id: v },
+                ),
+                Request::UnloadScript { script_id } => unload_script(script_id)
+                    .map_or_else(|e| Response::Error(e.to_string()), |_| Response::Success),
+                Request::RunFunction {
+                    script_id,
+                    function,
+                    arguments: params,
+                } => {
+                    let params = match params
+                        .into_iter()
+                        .map(|p| serde_json::from_value::<Dynamic>(p))
+                        .collect::<Result<_, _>>()
+                    {
+                        Ok(params) => params,
+                        Err(e) => break 'ret_resp Response::Error(e.to_string()),
+                    };
 
                     run_function::<Dynamic, Array>(script_id, &function, params).map_or_else(
                         |e| Response::Error(e.to_string()),
@@ -65,29 +72,22 @@ fn handle_client(mut stream: UnixStream) {
                             response: serde_json::to_value(o).unwrap_or_default(),
                         },
                     )
-                } else {
-                    run_function::<Dynamic, ()>(script_id, &function, ()).map_or_else(
-                        |e| Response::Error(e.to_string()),
-                        |o| Response::RunSuccess {
-                            response: serde_json::to_value(o).unwrap_or_default(),
-                        },
-                    )
                 }
+                Request::ScriptRpcs { script_id } => get_script_rpcs(&script_id).map_or_else(
+                    |e| Response::Error(e.to_string()),
+                    |o| Response::ScriptRpcs { rpcs: o },
+                ),
+                Request::AllRpcs => get_all_rpcs().map_or_else(
+                    |e| Response::Error(e.to_string()),
+                    |o| Response::AllRpcs { rpcs: o },
+                ),
+                Request::Status => status().map_or_else(
+                    |e| Response::Error(e.to_string()),
+                    |scripts| Response::Status {
+                        loaded_scripts: scripts,
+                    },
+                ),
             }
-            Request::ScriptRpcs { script_id } => get_script_rpcs(&script_id).map_or_else(
-                |e| Response::Error(e.to_string()),
-                |o| Response::ScriptRpcs { rpcs: o },
-            ),
-            Request::AllRpcs => get_all_rpcs().map_or_else(
-                |e| Response::Error(e.to_string()),
-                |o| Response::AllRpcs { rpcs: o },
-            ),
-            Request::Status => status().map_or_else(
-                |e| Response::Error(e.to_string()),
-                |scripts| Response::Status {
-                    loaded_scripts: scripts,
-                },
-            ),
         };
 
         report(&mut stream, resp);

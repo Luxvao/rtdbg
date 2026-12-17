@@ -1,51 +1,77 @@
+use std::ops::{Deref, DerefMut};
+
 #[derive(Debug, Clone)]
 pub struct Bits {
-    size: usize,
-    inner: Vec<u8>,
+    inner: Vec<bool>,
+}
+
+#[derive(Debug, Copy, Clone)]
+pub struct FixedBits<const SIZE: usize> {
+    inner: [bool; SIZE],
+}
+
+impl Deref for Bits {
+    type Target = Vec<bool>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl DerefMut for Bits {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inner
+    }
+}
+
+impl<const SIZE: usize> Deref for FixedBits<SIZE> {
+    type Target = [bool; SIZE];
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl<const SIZE: usize> DerefMut for FixedBits<SIZE> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inner
+    }
 }
 
 impl Bits {
-    pub fn new(slots: usize) -> Bits {
+    pub fn new() -> Bits {
+        Bits { inner: Vec::new() }
+    }
+
+    pub fn new_with_size(size: usize) -> Bits {
         Bits {
-            size: slots,
-            inner: vec![0; slots],
+            inner: vec![false; size],
         }
-    }
-
-    pub fn get(&self, index: usize) -> Option<u8> {
-        if index >= self.size {
-            return None;
-        }
-
-        let byte_index = index / 8;
-        let bit_index = index % 8;
-
-        Some((*self.inner.get(byte_index)? >> bit_index) & 0b1)
-    }
-
-    pub fn set(&mut self, index: usize, val: u8) -> Result<(), ()> {
-        if index >= self.size {
-            return Err(());
-        }
-
-        let byte_index = index / 8;
-        let bit_index = index % 8;
-
-        let byte = self.inner.get_mut(byte_index).ok_or(())?;
-
-        let mask = !(0b1 << bit_index);
-
-        *byte = (*byte & mask) | ((val & 0b1) << bit_index);
-
-        Ok(())
-    }
-
-    pub fn is_all_set(&self) -> bool {
-        let sum: usize = self.inner.iter().map(|i| *i as usize).sum();
-
-        let full_bytes = self.size / 8;
-        let remaining = self.size % 8;
-
-        sum == full_bytes * 255 + (1 << remaining) - 1
     }
 }
+
+impl<const SIZE: usize> FixedBits<SIZE> {
+    pub fn to_bits(self) -> Bits {
+        Bits {
+            inner: self.inner.to_vec(),
+        }
+    }
+}
+
+macro_rules! impl_fixed {
+    ($($t:ty),*) => {$(
+        impl From<$t> for FixedBits<{ <$t>::BITS as usize }> {
+            fn from(x: $t) -> Self {
+                Self {inner: std::array::from_fn(|i| (x >> i) & 1 == 1) }
+            }
+        }
+
+        impl From<FixedBits<{ <$t>::BITS as usize }>> for $t {
+            fn from(b: FixedBits<{ <$t>::BITS as usize }>) -> Self {
+                b.inner.iter().rev().fold(0, |acc, &bit| (acc << 1) | <$t>::from(bit))
+            }
+        }
+    )*};
+}
+
+impl_fixed!(u8, u16, u32, u64, u128);

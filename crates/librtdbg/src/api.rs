@@ -14,7 +14,7 @@ pub enum Request {
     RunFunction {
         script_id: ScriptId,
         function: String,
-        arguments: Option<Value>,
+        arguments: Vec<Value>,
     },
     Status,
     ScriptRpcs {

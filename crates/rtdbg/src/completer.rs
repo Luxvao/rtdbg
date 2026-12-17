@@ -109,6 +109,10 @@ impl RtdbgCompleter {
                 suggestions: complete_path(prefix, span, None).into(),
                 partial: None,
             },
+            ("track", 1, _) => CompletionResult::Fresh {
+                suggestions: complete_relevant_pid(prefix, span).into(),
+                partial: None,
+            },
             ("inject", 1, _) => CompletionResult::Pending,
             (_, 1, Some(pid)) if prefix.contains('#') && prefix.contains('.') => {
                 CompletionResult::Fresh {
@@ -211,38 +215,41 @@ fn complete_script_ids(pid: u32, append_space: bool, prefix: &str, span: Span) -
 fn complete_relevant_pid(prefix: &str, span: Span) -> Vec<Suggestion> {
     let rtdbg_path = NativeRuntimeProvider::rtdbg_path().expect("No rtdbg runtime path");
 
-    std::fs::read_dir(rtdbg_path)
-        .expect("Failed to read rtdbg path")
-        .into_iter()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|e| {
-            e.extension()
-                .and_then(OsStr::to_str)
-                .is_some_and(|e| e.eq_ignore_ascii_case("sock"))
-        })
-        .map(|e| {
-            e.file_stem()
-                .map(|e| e.to_str())
-                .flatten()
-                .map(ToString::to_string)
-                .filter(|e| e.starts_with(prefix))
-        })
-        .flatten()
-        .filter(|e| {
-            if let Ok(val) = e.parse::<u32>() {
-                !NativeRuntimeProvider::prune_inactive_socket(val)
-            } else {
-                false
-            }
-        })
-        .map(|e| Suggestion {
-            value: e,
-            span,
-            append_whitespace: true,
-            ..Default::default()
-        })
-        .collect()
+    if let Ok(readdir) = std::fs::read_dir(rtdbg_path) {
+        return readdir
+            .into_iter()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|e| {
+                e.extension()
+                    .and_then(OsStr::to_str)
+                    .is_some_and(|e| e.eq_ignore_ascii_case("sock"))
+            })
+            .map(|e| {
+                e.file_stem()
+                    .map(|e| e.to_str())
+                    .flatten()
+                    .map(ToString::to_string)
+                    .filter(|e| e.starts_with(prefix))
+            })
+            .flatten()
+            .filter(|e| {
+                if let Ok(val) = e.parse::<u32>() {
+                    !NativeRuntimeProvider::prune_inactive_socket(val)
+                } else {
+                    false
+                }
+            })
+            .map(|e| Suggestion {
+                value: e,
+                span,
+                append_whitespace: true,
+                ..Default::default()
+            })
+            .collect();
+    }
+
+    Vec::new()
 }
 
 pub fn rpc_values(pid: u32) -> Vec<(String, Vec<String>)> {

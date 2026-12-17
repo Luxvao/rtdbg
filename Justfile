@@ -2,6 +2,8 @@ set positional-arguments
 
 alias b := build
 
+export RTDBG_TRUST_RUNTIME := "1"
+
 # Set up the project for compilation
 setup:
     mkdir -p artefacts
@@ -12,6 +14,9 @@ build: assemble build_cli
 # Builds a specific C example
 build_c_example example:
     clang -o ./artefacts/{{example}} ./c_examples/{{example}}.c
+
+preload_c_example example: runtime
+    LD_PRELOAD=./target/release/librtdbg_runtime.so ./artefacts/{{example}}
 
 # Build runtime
 runtime: assemble

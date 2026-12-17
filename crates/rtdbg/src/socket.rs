@@ -68,12 +68,12 @@ pub fn run_rpc(
     socket: &UnixStream,
     script_id: &ScriptId,
     rpc: String,
-    args: Value,
+    args: Vec<Value>,
 ) -> Result<String, Error> {
     let request = Request::RunFunction {
         script_id: *script_id,
         function: rpc,
-        arguments: Some(args),
+        arguments: args,
     };
 
     let resp = send_request(socket, &request)?;
