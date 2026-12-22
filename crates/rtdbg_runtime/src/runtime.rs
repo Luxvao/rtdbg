@@ -183,7 +183,7 @@ pub fn get_all_rpcs() -> Result<Vec<(ScriptId, Vec<(String, Vec<String>)>)>, Err
 
 pub fn rhai_dispatcher(
     hook_id: HookId,
-    parameters: &mut Either<Vec<Parameter>, HashMap<String, Parameter>>,
+    parameter: &mut Parameter,
     call_control: Option<&mut CallControl>,
 ) {
     let Ok(rhai_hook_callbacks_guard) = RHAI_HOOK_CALLBACKS.lock() else {
@@ -198,10 +198,7 @@ pub fn rhai_dispatcher(
 
     drop(rhai_hook_callbacks_guard);
 
-    let parameter_dynamic: Dynamic = match parameters.clone() {
-        Either::First(v) => v.into(),
-        Either::Second(m) => m.into(),
-    };
+    let parameter_dynamic = Dynamic::from(parameter.clone());
 
     let ret = match call_control {
         // Prefix
@@ -232,42 +229,24 @@ pub fn rhai_dispatcher(
         ),
     };
 
-    let mut ret = match ret {
+    let ret = match ret {
         Ok(ret) => ret,
         Err(e) => {
-            warn!("Script callback {script_callback:?} errored with: {e}");
+            warn!("Script callback {script_callback:?} errored with {e}");
             return;
         }
     };
 
-    match ret.try_cast_result::<Array>() {
-        Ok(array) => {
-            *parameters = Either::First(match parse_array(array) {
-                Some(vec) => vec,
-                None => {
-                    warn!(
-                        "Script callback {script_callback:?} did not return an Array of Parameter!"
-                    );
-                    return;
-                }
-            });
-
+    match ret.try_cast_result::<Parameter>() {
+        // If they returned a Parameter then we pass it back
+        Ok(p) => *parameter = p,
+        Err(d) if d.is_unit() => {
             return;
         }
-        Err(d) => ret = d,
+        Err(d) => {
+            warn!(
+                "Script callback {script_callback:?} did not return a Parameter or ()! Got {d:?}"
+            );
+        }
     }
-
-    if let Some(map) = ret.try_cast::<Map>() {
-        *parameters = Either::Second(match parse_map(map) {
-            Some(map) => map,
-            None => {
-                warn!("Script callback {script_callback:?} did not return a Map of Parameters!");
-                return;
-            }
-        });
-
-        return;
-    }
-
-    warn!("Script callback {script_callback:?} did not return an Array nor a Map!");
 }

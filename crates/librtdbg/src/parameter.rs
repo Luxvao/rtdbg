@@ -35,9 +35,9 @@ pub enum ParameterValue {
     F32(Option<f32>),
     F64(Option<f64>),
     CStr(Option<String>),
-    Ptr(Option<u64>, Vec<Parameter>),
-    // I love this
-    NamedPtr(Option<u64>, HashMap<String, Parameter>),
+    Bundle(Vec<Parameter>),
+    NamedBundle(HashMap<String, Parameter>),
+    Ptr(Option<u64>, Box<Parameter>),
     NullPtr,
 }
 
@@ -76,14 +76,14 @@ impl Parameter {
     }
 
     fn rhai_integer_indexer_get(&mut self, index: i64) -> Result<Dynamic, Box<EvalAltResult>> {
-        if let ParameterValue::Ptr(_, ref p) = self.value {
+        if let ParameterValue::Bundle(ref p) = self.value {
             return match p.get(index as usize) {
                 Some(v) => Ok(Dynamic::from(v.clone())),
                 None => Err("index out of bounds".into()),
             };
         }
 
-        Err("cannot index non-Ptr Parameter".into())
+        Err("cannot index non-Bundle Parameter".into())
     }
 
     fn rhai_integer_indexer_set(
@@ -91,7 +91,7 @@ impl Parameter {
         index: i64,
         value: Dynamic,
     ) -> Result<(), Box<EvalAltResult>> {
-        if let ParameterValue::Ptr(_, ref mut p) = self.value {
+        if let ParameterValue::Bundle(ref mut p) = self.value {
             let index = index as usize;
 
             if index >= p.len() {
@@ -103,7 +103,7 @@ impl Parameter {
             return Ok(());
         }
 
-        Err("cannot index non-Ptr Parameter".into())
+        Err("cannot index non-Bundle Parameter".into())
     }
 
     fn rhai_string_indexer_get(&mut self, index: &str) -> Result<Dynamic, Box<EvalAltResult>> {
@@ -115,34 +115,35 @@ impl Parameter {
             return Ok(Dynamic::from(self.value.clone()));
         }
 
-        Ok(match self.value {
-            ParameterValue::NamedPtr(_, ref h) => match h.get(index) {
+        Ok(match &mut self.value {
+            ParameterValue::Ptr(_, p) => p.rhai_string_indexer_get(index)?,
+            ParameterValue::NamedBundle(h) => match h.get(index) {
                 Some(p) => Dynamic::from(p.clone()),
                 None => return Err(format!("no such field `{}`", index).into()),
             },
-            ParameterValue::Ptr(_, ref mut v) => match v.as_mut_slice() {
+            ParameterValue::Bundle(v) => match v.as_mut_slice() {
                 [only] => {
                     return only.rhai_string_indexer_get(index);
                 }
                 _ => {
                     return Err(format!(
-                        "Ptr passthrough need a single pointee, found {} children",
+                        "Bundle passthrough need a single child, found {} children",
                         v.len()
                     )
                     .into());
                 }
             },
-            ParameterValue::U8(Some(v)) if index == "val" => Dynamic::from(v),
-            ParameterValue::U16(Some(v)) if index == "val" => Dynamic::from(v),
-            ParameterValue::U32(Some(v)) if index == "val" => Dynamic::from(v),
-            ParameterValue::U64(Some(v)) if index == "val" => Dynamic::from(v),
-            ParameterValue::I8(Some(v)) if index == "val" => Dynamic::from(v),
-            ParameterValue::I16(Some(v)) if index == "val" => Dynamic::from(v),
-            ParameterValue::I32(Some(v)) if index == "val" => Dynamic::from(v),
-            ParameterValue::I64(Some(v)) if index == "val" => Dynamic::from(v),
-            ParameterValue::F32(Some(v)) if index == "val" => Dynamic::from(v),
-            ParameterValue::F64(Some(v)) if index == "val" => Dynamic::from(v),
-            ParameterValue::CStr(Some(ref v)) if index == "val" => Dynamic::from(v.to_string()),
+            ParameterValue::U8(Some(v)) if index == "val" => Dynamic::from_int(*v as i64),
+            ParameterValue::U16(Some(v)) if index == "val" => Dynamic::from_int(*v as i64),
+            ParameterValue::U32(Some(v)) if index == "val" => Dynamic::from_int(*v as i64),
+            ParameterValue::U64(Some(v)) if index == "val" => Dynamic::from_int(*v as i64),
+            ParameterValue::I8(Some(v)) if index == "val" => Dynamic::from_int(*v as i64),
+            ParameterValue::I16(Some(v)) if index == "val" => Dynamic::from_int(*v as i64),
+            ParameterValue::I32(Some(v)) if index == "val" => Dynamic::from_int(*v as i64),
+            ParameterValue::I64(Some(v)) if index == "val" => Dynamic::from_int(*v as i64),
+            ParameterValue::F32(Some(v)) if index == "val" => Dynamic::from_int(*v as i64),
+            ParameterValue::F64(Some(v)) if index == "val" => Dynamic::from_int(*v as i64),
+            ParameterValue::CStr(Some(v)) if index == "val" => v.to_string().into(),
             _ if index == "val" => return Err("value not resolved".into()),
             _ => return Err("cannot string index non-NamedPtr Parameter".into()),
         })
@@ -165,32 +166,24 @@ impl Parameter {
             return Ok(());
         }
 
-        match self.value {
-            ParameterValue::NamedPtr(_, ref mut h) => {
+        match &mut self.value {
+            ParameterValue::Ptr(_, p) => p.rhai_string_indexer_set(index, value)?,
+            ParameterValue::NamedBundle(h) => {
                 let parameter = value.try_cast().ok_or("expected Parameter")?;
 
-                match h.entry(index.to_string()) {
-                    std::collections::hash_map::Entry::Occupied(mut e) => {
-                        *e.get_mut() = parameter;
-                    }
-                    std::collections::hash_map::Entry::Vacant(e) => {
-                        e.insert(parameter);
-                    }
-                }
+                h.insert(index.to_string(), parameter);
             }
-            ParameterValue::Ptr(_, ref mut v) => match v.as_mut_slice() {
+            ParameterValue::Bundle(v) => match v.as_mut_slice() {
                 [only] => return only.rhai_string_indexer_set(index, value),
                 _ => {
                     return Err(format!(
-                        "Ptr passthrough need a single pointee, found {} children",
+                        "Bundle passthrough need a single pointee, found {} children",
                         v.len()
                     )
                     .into());
                 }
             },
-            ref mut a if index == "val" => {
-                *a = value.try_cast().ok_or("expected ParameterValue")?
-            }
+            a if index == "val" => *a = value.try_cast().ok_or("expected ParameterValue")?,
             _ => return Err("cannot string index non-NamedPtr Parameter".into()),
         }
 
@@ -203,10 +196,10 @@ impl Parameter {
             location: what,
             value: ParameterValue::Ptr(
                 None,
-                vec![Parameter {
+                Box::new(Parameter {
                     location: ParameterLocation::Relative(0),
                     value: to,
-                }],
+                }),
             ),
         }
     }
@@ -294,21 +287,33 @@ impl Parameter {
                         .into_owned(),
                 )
             }
-            ParameterValue::Ptr(v, parameters) => {
-                let new_base = Self::acquire_value(&self.location, register_snapshot, base)?;
+            ParameterValue::Bundle(vec) => {
+                let new_base = match self.location {
+                    ParameterLocation::Absolute(addy) => Some(addy),
+                    ParameterLocation::Relative(rel) => base.map(|b| b.saturating_add_signed(rel)),
+                    ParameterLocation::Reg(_) => {
+                        return Err(Error::RegisterLocationBundleNotPermitted);
+                    }
+                };
 
-                if new_base == 0 {
-                    self.value = ParameterValue::NullPtr;
-                    return Ok(());
-                }
-
-                *v = Some(new_base);
-
-                for parameter in parameters {
-                    parameter.try_resolve(register_snapshot, Some(new_base))?;
+                for parameter in vec {
+                    parameter.try_resolve(register_snapshot, new_base)?;
                 }
             }
-            ParameterValue::NamedPtr(v, parameters) => {
+            ParameterValue::NamedBundle(hashmap) => {
+                let new_base = match self.location {
+                    ParameterLocation::Absolute(addy) => Some(addy),
+                    ParameterLocation::Relative(rel) => base.map(|b| b.saturating_add_signed(rel)),
+                    ParameterLocation::Reg(_) => {
+                        return Err(Error::RegisterLocationBundleNotPermitted);
+                    }
+                };
+
+                for parameter in hashmap.values_mut() {
+                    parameter.try_resolve(register_snapshot, new_base)?;
+                }
+            }
+            ParameterValue::Ptr(v, parameter) => {
                 let new_base = Self::acquire_value(&self.location, register_snapshot, base)?;
 
                 if new_base == 0 {
@@ -318,9 +323,7 @@ impl Parameter {
 
                 *v = Some(new_base);
 
-                for parameter in parameters.values_mut() {
-                    parameter.try_resolve(register_snapshot, Some(new_base))?;
-                }
+                parameter.try_resolve(register_snapshot, Some(new_base))?;
             }
             ParameterValue::NullPtr => (),
         }
@@ -330,7 +333,7 @@ impl Parameter {
 
     pub fn try_commit<R: RegisterSnapshot>(
         &self,
-        register_snapshot: Option<&mut R>,
+        mut register_snapshot: Option<&mut R>,
         base: Option<u64>,
     ) -> Result<(), Error> {
         match &self.value {
@@ -369,27 +372,42 @@ impl Parameter {
 
                 Self::commit_cstr(&cstring, &self.location, base)?;
             }
-            ParameterValue::Ptr(Some(addy), parameters) => {
+            ParameterValue::Bundle(vec) => {
+                let new_base = match self.location {
+                    ParameterLocation::Absolute(addy) => Some(addy),
+                    ParameterLocation::Relative(rel) => base.map(|b| b.saturating_add_signed(rel)),
+                    ParameterLocation::Reg(_) => {
+                        return Err(Error::RegisterLocationBundleNotPermitted);
+                    }
+                };
+
+                for parameter in vec {
+                    parameter.try_commit(register_snapshot.as_deref_mut(), new_base)?;
+                }
+            }
+            ParameterValue::NamedBundle(hashmap) => {
+                let new_base = match self.location {
+                    ParameterLocation::Absolute(addy) => Some(addy),
+                    ParameterLocation::Relative(rel) => base.map(|b| b.saturating_add_signed(rel)),
+                    ParameterLocation::Reg(_) => {
+                        return Err(Error::RegisterLocationBundleNotPermitted);
+                    }
+                };
+
+                for parameter in hashmap.values() {
+                    parameter.try_commit(register_snapshot.as_deref_mut(), new_base)?;
+                }
+            }
+            ParameterValue::Ptr(Some(addy), parameter) => {
                 // We first construct, and only after do we write the pointer
                 let register_snapshot_local =
                     register_snapshot.ok_or(Error::RegisterButNoRegisterFile)?;
 
-                for parameter in parameters {
-                    parameter.try_commit(Some(register_snapshot_local), Some(*addy))?;
-                }
+                parameter.try_commit(Some(register_snapshot_local), Some(*addy))?;
 
                 Self::commit_value(*addy, &self.location, Some(register_snapshot_local), base)?;
             }
-            ParameterValue::NamedPtr(Some(addy), parameters) => {
-                let register_snapshot_local =
-                    register_snapshot.ok_or(Error::RegisterButNoRegisterFile)?;
-
-                for parameter in parameters.values() {
-                    parameter.try_commit(Some(register_snapshot_local), Some(*addy))?;
-                }
-
-                Self::commit_value(*addy, &self.location, Some(register_snapshot_local), base)?;
-            }
+            ParameterValue::NullPtr => (),
             _ => (),
         }
 
@@ -534,8 +552,9 @@ pub mod parametervalue_module {
             ParameterValue::F32(_) => "F32".to_string(),
             ParameterValue::F64(_) => "F64".to_string(),
             ParameterValue::CStr(_) => "CStr".to_string(),
+            ParameterValue::Bundle(_) => "Bundle".to_string(),
+            ParameterValue::NamedBundle(_) => "NamedBundle".to_string(),
             ParameterValue::Ptr(_, _) => "Ptr".to_string(),
-            ParameterValue::NamedPtr(_, _) => "NamedPtr".to_string(),
             ParameterValue::NullPtr => "NullPtr".to_string(),
         }
     }
@@ -554,8 +573,9 @@ pub mod parametervalue_module {
             ParameterValue::F32(Some(v)) => Dynamic::from_float(*v as f64),
             ParameterValue::F64(Some(v)) => Dynamic::from_float(*v),
             ParameterValue::CStr(Some(v)) => v.clone().into(),
+            ParameterValue::Bundle(vec) => vec.clone().into(),
+            ParameterValue::NamedBundle(map) => map.clone().into(),
             ParameterValue::Ptr(Some(v), _) => Dynamic::from_int(*v as i64),
-            ParameterValue::NamedPtr(Some(v), _) => Dynamic::from_int(*v as i64),
             _ => Dynamic::UNIT,
         }
     }
@@ -563,8 +583,7 @@ pub mod parametervalue_module {
     #[rhai_fn(global, get = "field_1", pure)]
     pub fn get_field_1(paramv: &mut ParameterValue) -> Dynamic {
         match paramv {
-            ParameterValue::Ptr(_, parameters) => parameters.clone().into(),
-            ParameterValue::NamedPtr(_, parameters) => parameters.clone().into(),
+            ParameterValue::Ptr(_, parameter) => Dynamic::from(parameter.as_ref().clone()),
             _ => Dynamic::UNIT,
         }
     }
@@ -651,39 +670,31 @@ pub mod parametervalue_module {
         Ok(ParameterValue::CStr(Some(value)))
     }
 
-    #[rhai_fn(name = "Ptr", return_raw)]
-    pub fn ptr_no_addy(to_what: Array) -> Result<ParameterValue, Box<EvalAltResult>> {
-        Ok(ParameterValue::Ptr(
-            None,
-            parse_array(to_what).ok_or("Array was not of type Parameter")?,
+    #[rhai_fn(name = "Bundle", return_raw)]
+    pub fn bundle_val(parameters: Array) -> Result<ParameterValue, Box<EvalAltResult>> {
+        Ok(ParameterValue::Bundle(
+            parse_array(parameters).ok_or("Array was not of type Parameter")?,
+        ))
+    }
+
+    #[rhai_fn(name = "NamedBundle", return_raw)]
+    pub fn named_bundle(parameters: Map) -> Result<ParameterValue, Box<EvalAltResult>> {
+        Ok(ParameterValue::NamedBundle(
+            parse_map(parameters).ok_or("Map was not of type Parameter")?,
         ))
     }
 
     #[rhai_fn(name = "Ptr", return_raw)]
-    pub fn ptr_with_addy(addy: i64, to_what: Array) -> Result<ParameterValue, Box<EvalAltResult>> {
-        Ok(ParameterValue::Ptr(
-            Some(addy as u64),
-            parse_array(to_what).ok_or("Array was not of type Parameter")?,
-        ))
+    pub fn ptr_no_addy(child: Parameter) -> Result<ParameterValue, Box<EvalAltResult>> {
+        Ok(ParameterValue::Ptr(None, Box::new(child)))
     }
 
-    #[rhai_fn(name = "NamedPtr", return_raw)]
-    pub fn named_ptr_no_addy(to_what: Map) -> Result<ParameterValue, Box<EvalAltResult>> {
-        Ok(ParameterValue::NamedPtr(
-            None,
-            parse_map(to_what).ok_or("Map was not of type <String, Parameter>!")?,
-        ))
-    }
-
-    #[rhai_fn(name = "NamedPtr", return_raw)]
-    pub fn named_ptr_with_addy(
+    #[rhai_fn(name = "Ptr", return_raw)]
+    pub fn ptr_with_addy(
         addy: i64,
-        to_what: Map,
+        child: Parameter,
     ) -> Result<ParameterValue, Box<EvalAltResult>> {
-        Ok(ParameterValue::NamedPtr(
-            Some(addy as u64),
-            parse_map(to_what).ok_or("Map was not of type <String, Parameter>!")?,
-        ))
+        Ok(ParameterValue::Ptr(Some(addy as u64), Box::new(child)))
     }
 }
 
@@ -704,8 +715,8 @@ pub mod parameterlocation_module {
     #[rhai_fn(global, get = "value", pure)]
     pub fn get_value(paraml: &mut ParameterLocation) -> Dynamic {
         match paraml {
-            ParameterLocation::Absolute(v) => Dynamic::from(*v as i64),
-            ParameterLocation::Relative(v) => Dynamic::from(*v),
+            ParameterLocation::Absolute(v) => Dynamic::from_int(*v as i64),
+            ParameterLocation::Relative(v) => Dynamic::from_int(*v),
             ParameterLocation::Reg(register) => Dynamic::from(*register),
         }
     }

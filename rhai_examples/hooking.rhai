@@ -17,12 +17,12 @@ fn init(script_id, script_store, global_store) {
 	// Expands to:
 	// let format_string_accessor = Parameter::create(
 	// 	ParameterLocation::Reg(Register::Rdi),
-	// 	ParameterValue::Ptr([
+	// 	ParameterValue::Ptr(
 	// 		Parameter::create(
 	// 			ParameterLocation::Relative(0),
 	// 			ParameterValue::CStr,
 	// 		)
-	// 	])
+	// 	)
 	// );
 
 	let printf_slots = find_import_slots("<main>", "printf");
@@ -33,14 +33,12 @@ fn init(script_id, script_store, global_store) {
 			HookPhase::Prefix,
 			HookStatus::Active,
 			HookOrder(0),
-			#{
-				format_string: format_string_accessor,
-			},
+      format_string_accessor,
 			script_id,
-			|script_id, script_store, global_store, parameters, call_ctrl| {
+			|script_id, script_store, global_store, format_string_accessor, call_ctrl| {
 				if !script_store.hooks_enabled {
-					return #{};
-					// return []; also works
+					// No enforced state
+					return ();
 				}
 
 				let count = script_store.counter + 1;
@@ -54,9 +52,9 @@ fn init(script_id, script_store, global_store) {
 				
 				print(`printf hook hit ${count} time(s)`);
 
-				print(`Format string: ${parameters.format_string.val}`);
+				print(`Format string: ${format_string_accessor.val}`);
 
-				parameters
+				format_string_accessor
 			}
 		);
 	}
@@ -69,21 +67,18 @@ fn init(script_id, script_store, global_store) {
 			HookPhase::Postfix,
 			HookStatus::Active,
 			HookOrder(0),
-			#{
-				ret: rax_accessor,
-			},
+			rax_accessor,
 			script_id,
-			|script_id, script_store, global_store, parameters| {
+			|script_id, script_store, global_store, rax_accessor| {
 				if !script_store.hooks_enabled {
-					return [];
-					// return #{}; also works
+					return ();
 				}
 
 				let pid = script_store.pid;
 
-				parameters.ret.val = ParameterValue::U64(pid);
+				rax_accessor.val = ParameterValue::U64(pid);
 
-				parameters
+				rax_accessor
 			}
 		);
 	}

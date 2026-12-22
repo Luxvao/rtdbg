@@ -81,6 +81,8 @@ pub enum Error {
     RelativeButNoBase,
     #[error("Cannot use register addressing in a contextless Parameter")]
     RegisterButNoRegisterFile,
+    #[error("You cannot have a ParameterValue::Bundle with ParameterLocation::Register")]
+    RegisterLocationBundleNotPermitted,
 }
 
 impl<T> From<PoisonError<T>> for Error {

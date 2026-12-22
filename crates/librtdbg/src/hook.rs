@@ -91,8 +91,7 @@ pub struct ImportCtx {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, CustomType)]
 pub struct ImportId(u64);
 
-pub type HookCallback =
-    fn(HookId, &mut Either<Vec<Parameter>, HashMap<String, Parameter>>, Option<&mut CallControl>);
+pub type HookCallback = fn(HookId, &mut Parameter, Option<&mut CallControl>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, CustomType)]
 pub struct HookId {
@@ -113,7 +112,7 @@ pub struct HookCtx {
     pub id: HookId,
     pub status: HookStatus,
     pub priority: HookOrder,
-    pub parameters: Either<Vec<Parameter>, HashMap<String, Parameter>>,
+    pub parameter: Parameter,
     pub callback: HookCallback,
 }
 
@@ -385,59 +384,27 @@ extern "C" fn dispatcher(
 
     drop(hm_guard);
 
-    'hooks: for ctx in hooks.iter_mut() {
+    for ctx in hooks.iter_mut() {
         if let HookStatus::Inactive = ctx.status {
             continue;
         }
 
         let id = ctx.id;
 
-        match &mut ctx.parameters {
-            Either::First(vec) => {
-                for parameter in vec.iter_mut() {
-                    if let Err(e) =
-                        parameter.try_resolve(Some(reg_snapshot), Some(stack_base as u64))
-                    {
-                        warn!("[HOOK DISPATCHER] Hook {id:?} encountered error: {e}");
-                        continue 'hooks;
-                    }
-                }
-            }
-            Either::Second(map) => {
-                for parameter in map.values_mut() {
-                    if let Err(e) =
-                        parameter.try_resolve(Some(reg_snapshot), Some(stack_base as u64))
-                    {
-                        warn!("[HOOK DISPATCHER] Hook {id:?} encountered error: {e}");
-                        continue 'hooks;
-                    }
-                }
-            }
+        if let Err(e) = ctx
+            .parameter
+            .try_resolve(Some(reg_snapshot), Some(stack_base as u64))
+        {
+            warn!("[HOOK DISPATCHER] [{id:?}] Cannot resolve Parameter, {e}");
         }
 
-        (ctx.callback)(id, &mut ctx.parameters, call_control.as_mut());
+        (ctx.callback)(id, &mut ctx.parameter, call_control.as_mut());
 
-        match &ctx.parameters {
-            Either::First(vec) => {
-                for parameter in vec.iter() {
-                    if let Err(e) =
-                        parameter.try_commit(Some(reg_snapshot), Some(stack_base as u64))
-                    {
-                        warn!("[HOOK DISPATCHER] Hook {id:?} encountered error: {e}");
-                        continue 'hooks;
-                    }
-                }
-            }
-            Either::Second(map) => {
-                for parameter in map.values() {
-                    if let Err(e) =
-                        parameter.try_commit(Some(reg_snapshot), Some(stack_base as u64))
-                    {
-                        warn!("[HOOK DISPATCHER] Hook {id:?} encountered error: {e}");
-                        continue 'hooks;
-                    }
-                }
-            }
+        if let Err(e) = ctx
+            .parameter
+            .try_commit(Some(reg_snapshot), Some(stack_base as u64))
+        {
+            warn!("[HOOK DISPATCHER] [{id:?}] Cannot commit Parameter, {e}");
         }
     }
 
@@ -573,7 +540,7 @@ pub fn attach_hook(
     phase: HookPhase,
     status: HookStatus,
     priority: HookOrder,
-    parameters: Either<Vec<Parameter>, HashMap<String, Parameter>>,
+    parameter: Parameter,
     callback: HookCallback,
 ) -> Result<HookId, Error> {
     let mut hooks_guard = HOOKS.lock()?;
@@ -600,7 +567,7 @@ pub fn attach_hook(
             id: hook_id,
             status,
             priority,
-            parameters,
+            parameter: parameter,
             callback,
         },
     );

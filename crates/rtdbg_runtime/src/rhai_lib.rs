@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::LazyLock};
+use std::sync::LazyLock;
 
 use imep::{
     ElfHeader, ElfRel, ElfRela, ElfSym, ProgramHeader, ProgramType, RelocType, rhai_enum_impl::*,
@@ -7,7 +7,6 @@ use imp_core::{ImportSlot, Module, ObjectFormat, Parser, rhai_enum_impl::*};
 
 use librtdbg::{
     arch::amd64::reg::Amd64RegisterSnapshot,
-    either::Either,
     hook::{
         self, CallControl, HookId, HookOrder, HookPhase, HookStatus, ImportId, attach_hook,
         hookphase_module, hookstatus_module, patch_import,
@@ -25,8 +24,8 @@ use librtdbg::{
     script::{ScriptCallback, ScriptId, Store},
 };
 use rhai::{
-    Array, Dynamic, Engine, EvalAltResult, FnPtr, FuncRegistration, Map, def_package,
-    exported_module, packages::StandardPackage,
+    Dynamic, Engine, EvalAltResult, FnPtr, FuncRegistration, Map, def_package, exported_module,
+    packages::StandardPackage,
 };
 
 use crate::runtime::{RHAI_HOOK_CALLBACKS, rhai_dispatcher};
@@ -52,10 +51,8 @@ def_package! {
         FuncRegistration::new("set_hook_status").set_into_module(module, set_hook_status);
 
         // Hook registration
-        FuncRegistration::new("attach_hook").set_into_module(module, attach_hook_import_id_vec);
-        FuncRegistration::new("attach_hook").set_into_module(module, attach_hook_import_id_map);
-        FuncRegistration::new("attach_hook").set_into_module(module, attach_hook_import_slot_vec);
-        FuncRegistration::new("attach_hook").set_into_module(module, attach_hook_import_slot_map);
+        FuncRegistration::new("attach_hook").set_into_module(module, attach_hook_import_id);
+        FuncRegistration::new("attach_hook").set_into_module(module, attach_hook_import_slot);
         FuncRegistration::new("detach_hook").set_into_module(module, detach_hook);
 
         #[cfg(target_os = "linux")]
@@ -213,13 +210,13 @@ fn get_import_id(import_slot: ImportSlot) -> Result<ImportId, Box<EvalAltResult>
     patch_import(None, import_slot).map_err(|e| e.to_string().into())
 }
 
-// Generic ImportId-based attach; internal, called by dedicated functions for the Either variants
-fn attach_hook_import_id_generic(
+// Generic ImportId-based attach
+fn attach_hook_import_id(
     import_id: ImportId,
     phase: HookPhase,
     status: HookStatus,
     priority: HookOrder,
-    parameters: Either<Vec<Parameter>, HashMap<String, Parameter>>,
+    parameter: Parameter,
     script_id: ScriptId,
     callback: FnPtr,
 ) -> Result<HookId, Box<EvalAltResult>> {
@@ -234,7 +231,7 @@ fn attach_hook_import_id_generic(
         phase,
         HookStatus::Inactive,
         priority,
-        parameters,
+        parameter,
         rhai_dispatcher,
     )
     .map_err(|e| e.to_string())?;
@@ -253,124 +250,20 @@ fn attach_hook_import_id_generic(
     Ok(hook_id)
 }
 
-// Generic ImportSlot-based attach. It automatically patches if needed, so it's a single call
-fn attach_hook_import_slot_generic(
+// Generic ImportSlot-based attach
+fn attach_hook_import_slot(
     import_slot: ImportSlot,
     phase: HookPhase,
     status: HookStatus,
     priority: HookOrder,
-    parameters: Either<Vec<Parameter>, HashMap<String, Parameter>>,
+    parameter: Parameter,
     script_id: ScriptId,
     callback: FnPtr,
 ) -> Result<HookId, Box<EvalAltResult>> {
     let import_id = get_import_id(import_slot)?;
 
-    attach_hook_import_id_generic(
-        import_id, phase, status, priority, parameters, script_id, callback,
-    )
-}
-
-fn attach_hook_import_id_vec(
-    import_id: ImportId,
-    phase: HookPhase,
-    status: HookStatus,
-    priority: HookOrder,
-    parameters: Array,
-    script_id: ScriptId,
-    callback: FnPtr,
-) -> Result<HookId, Box<EvalAltResult>> {
-    attach_hook_import_id_generic(
-        import_id,
-        phase,
-        status,
-        priority,
-        Either::First(
-            parameters
-                .into_iter()
-                .map(|i| Some(i.try_cast::<Parameter>()?))
-                .collect::<Option<Vec<Parameter>>>()
-                .ok_or("Parameters must be an array of type Parameter!")?,
-        ),
-        script_id,
-        callback,
-    )
-}
-
-fn attach_hook_import_id_map(
-    import_id: ImportId,
-    phase: HookPhase,
-    status: HookStatus,
-    priority: HookOrder,
-    parameters: Map,
-    script_id: ScriptId,
-    callback: FnPtr,
-) -> Result<HookId, Box<EvalAltResult>> {
-    attach_hook_import_id_generic(
-        import_id,
-        phase,
-        status,
-        priority,
-        Either::Second(
-            parameters
-                .into_iter()
-                .map(|(k, v)| Some((k.to_string(), v.try_cast::<Parameter>()?)))
-                .collect::<Option<HashMap<String, Parameter>>>()
-                .ok_or("Parameters must be a Map of Parameter!")?,
-        ),
-        script_id,
-        callback,
-    )
-}
-
-fn attach_hook_import_slot_vec(
-    import_slot: ImportSlot,
-    phase: HookPhase,
-    status: HookStatus,
-    priority: HookOrder,
-    parameters: Array,
-    script_id: ScriptId,
-    callback: FnPtr,
-) -> Result<HookId, Box<EvalAltResult>> {
-    attach_hook_import_slot_generic(
-        import_slot,
-        phase,
-        status,
-        priority,
-        Either::First(
-            parameters
-                .into_iter()
-                .map(|i| Some(i.try_cast::<Parameter>()?))
-                .collect::<Option<Vec<Parameter>>>()
-                .ok_or("Parameters must be an array of type Parameter!")?,
-        ),
-        script_id,
-        callback,
-    )
-}
-
-fn attach_hook_import_slot_map(
-    import_slot: ImportSlot,
-    phase: HookPhase,
-    status: HookStatus,
-    priority: HookOrder,
-    parameters: Map,
-    script_id: ScriptId,
-    callback: FnPtr,
-) -> Result<HookId, Box<EvalAltResult>> {
-    attach_hook_import_slot_generic(
-        import_slot,
-        phase,
-        status,
-        priority,
-        Either::Second(
-            parameters
-                .into_iter()
-                .map(|(k, v)| Some((k.to_string(), v.try_cast::<Parameter>()?)))
-                .collect::<Option<HashMap<String, Parameter>>>()
-                .ok_or("Parameters must be a Map of Parameter!")?,
-        ),
-        script_id,
-        callback,
+    attach_hook_import_id(
+        import_id, phase, status, priority, parameter, script_id, callback,
     )
 }
 
