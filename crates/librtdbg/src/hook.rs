@@ -17,7 +17,6 @@ use crate::{
     arch::{self, TrampolineGenDesc},
     bits::Bits,
     create_enum_module,
-    either::Either,
     error::Error,
     os::{
         NativeMemoryProvider,

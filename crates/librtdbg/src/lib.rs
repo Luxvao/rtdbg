@@ -12,7 +12,6 @@ pub mod api;
 pub mod arch;
 pub mod bits;
 pub mod comms;
-pub mod either;
 pub mod error;
 #[cfg(feature = "include_runtime")]
 pub mod extract;

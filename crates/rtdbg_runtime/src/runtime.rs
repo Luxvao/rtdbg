@@ -5,15 +5,13 @@ use std::{
 
 use librtdbg::{
     ID_GEN,
-    either::Either,
     error::Error,
     hook::{CallControl, HookId, detach_hook},
     parameter::Parameter,
-    rhai_utils::{parse_array, parse_map},
     script::{Script, ScriptCallback, ScriptContext, ScriptId, Store},
 };
 use log::warn;
-use rhai::{Array, Dynamic, Engine, FnPtr, FuncArgs, Map, Scope, packages::Package};
+use rhai::{Dynamic, Engine, FnPtr, FuncArgs, Scope, packages::Package};
 
 use crate::rhai_lib::RTDBG_PACKAGE;
 
