@@ -2,8 +2,8 @@ use heck::ToUpperCamelCase;
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::{
-    Block, FnArg, FnModifiers, GenericArgument, Ident, ItemFn, Pat, TraitItemFn, Type,
-    parse_macro_input, parse_quote,
+    Block, FnArg, FnModifiers, GenericArgument, Ident, Pat, TraitItemFn, Type, parse_macro_input,
+    parse_quote,
 };
 
 use syn::parse::{Parse, ParseStream};

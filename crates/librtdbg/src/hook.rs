@@ -395,7 +395,9 @@ extern "C" fn dispatcher(
         match &mut ctx.parameters {
             Either::First(vec) => {
                 for parameter in vec.iter_mut() {
-                    if let Err(e) = parameter.try_resolve(reg_snapshot, stack_base as u64) {
+                    if let Err(e) =
+                        parameter.try_resolve(Some(reg_snapshot), Some(stack_base as u64))
+                    {
                         warn!("[HOOK DISPATCHER] Hook {id:?} encountered error: {e}");
                         continue 'hooks;
                     }
@@ -403,7 +405,9 @@ extern "C" fn dispatcher(
             }
             Either::Second(map) => {
                 for parameter in map.values_mut() {
-                    if let Err(e) = parameter.try_resolve(reg_snapshot, stack_base as u64) {
+                    if let Err(e) =
+                        parameter.try_resolve(Some(reg_snapshot), Some(stack_base as u64))
+                    {
                         warn!("[HOOK DISPATCHER] Hook {id:?} encountered error: {e}");
                         continue 'hooks;
                     }
@@ -416,7 +420,9 @@ extern "C" fn dispatcher(
         match &ctx.parameters {
             Either::First(vec) => {
                 for parameter in vec.iter() {
-                    if let Err(e) = parameter.try_commit(reg_snapshot, stack_base as u64) {
+                    if let Err(e) =
+                        parameter.try_commit(Some(reg_snapshot), Some(stack_base as u64))
+                    {
                         warn!("[HOOK DISPATCHER] Hook {id:?} encountered error: {e}");
                         continue 'hooks;
                     }
@@ -424,7 +430,9 @@ extern "C" fn dispatcher(
             }
             Either::Second(map) => {
                 for parameter in map.values() {
-                    if let Err(e) = parameter.try_commit(reg_snapshot, stack_base as u64) {
+                    if let Err(e) =
+                        parameter.try_commit(Some(reg_snapshot), Some(stack_base as u64))
+                    {
                         warn!("[HOOK DISPATCHER] Hook {id:?} encountered error: {e}");
                         continue 'hooks;
                     }

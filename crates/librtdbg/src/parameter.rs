@@ -6,6 +6,7 @@ use std::{
 use rhai::{CustomType, Dynamic, EvalAltResult, TypeBuilder, export_module};
 
 use crate::{
+    arch::NativeRegisterStruct,
     error::Error,
     memory::MemoryBlock,
     register::{Register, RegisterSnapshot},
@@ -42,6 +43,7 @@ pub enum ParameterValue {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ParameterLocation {
+    Absolute(u64),
     // This is used for stack and pointer-relative addressing
     Relative(i64),
     Reg(Register),
@@ -55,6 +57,20 @@ impl Parameter {
                 Self::rhai_integer_indexer_set,
             )
             .with_indexer_get_set(Self::rhai_string_indexer_get, Self::rhai_string_indexer_set)
+            .with_fn(
+                "resolve",
+                |p: &mut Parameter| -> Result<(), Box<EvalAltResult>> {
+                    p.try_resolve::<NativeRegisterStruct>(None, None)
+                        .map_err(|e| e.to_string().into())
+                },
+            )
+            .with_fn(
+                "commit",
+                |p: &mut Parameter| -> Result<(), Box<EvalAltResult>> {
+                    p.try_commit::<NativeRegisterStruct>(None, None)
+                        .map_err(|e| e.to_string().into())
+                },
+            )
             .on_print(|v| format!("{v:?}"))
             .on_debug(|v| format!("{v:?}"));
     }
@@ -197,8 +213,8 @@ impl Parameter {
 
     pub fn try_resolve<R: RegisterSnapshot>(
         &mut self,
-        register_snapshot: &R,
-        base: u64,
+        register_snapshot: Option<&R>,
+        base: Option<u64>,
     ) -> Result<(), Error> {
         match &mut self.value {
             ParameterValue::U8(v) => {
@@ -289,7 +305,7 @@ impl Parameter {
                 *v = Some(new_base);
 
                 for parameter in parameters {
-                    parameter.try_resolve(register_snapshot, new_base)?;
+                    parameter.try_resolve(register_snapshot, Some(new_base))?;
                 }
             }
             ParameterValue::NamedPtr(v, parameters) => {
@@ -303,7 +319,7 @@ impl Parameter {
                 *v = Some(new_base);
 
                 for parameter in parameters.values_mut() {
-                    parameter.try_resolve(register_snapshot, new_base)?;
+                    parameter.try_resolve(register_snapshot, Some(new_base))?;
                 }
             }
             ParameterValue::NullPtr => (),
@@ -314,8 +330,8 @@ impl Parameter {
 
     pub fn try_commit<R: RegisterSnapshot>(
         &self,
-        register_snapshot: &mut R,
-        base: u64,
+        register_snapshot: Option<&mut R>,
+        base: Option<u64>,
     ) -> Result<(), Error> {
         match &self.value {
             ParameterValue::U8(Some(v)) => {
@@ -355,18 +371,24 @@ impl Parameter {
             }
             ParameterValue::Ptr(Some(addy), parameters) => {
                 // We first construct, and only after do we write the pointer
+                let register_snapshot_local =
+                    register_snapshot.ok_or(Error::RegisterButNoRegisterFile)?;
+
                 for parameter in parameters {
-                    parameter.try_commit(register_snapshot, *addy)?;
+                    parameter.try_commit(Some(register_snapshot_local), Some(*addy))?;
                 }
 
-                Self::commit_value(*addy, &self.location, register_snapshot, base)?;
+                Self::commit_value(*addy, &self.location, Some(register_snapshot_local), base)?;
             }
             ParameterValue::NamedPtr(Some(addy), parameters) => {
+                let register_snapshot_local =
+                    register_snapshot.ok_or(Error::RegisterButNoRegisterFile)?;
+
                 for parameter in parameters.values() {
-                    parameter.try_commit(register_snapshot, *addy)?;
+                    parameter.try_commit(Some(register_snapshot_local), Some(*addy))?;
                 }
 
-                Self::commit_value(*addy, &self.location, register_snapshot, base)?;
+                Self::commit_value(*addy, &self.location, Some(register_snapshot_local), base)?;
             }
             _ => (),
         }
@@ -376,47 +398,72 @@ impl Parameter {
 
     pub fn acquire_value<T: Copy + FromU128, R: RegisterSnapshot>(
         location: &ParameterLocation,
-        register_snapshot: &R,
-        base: u64,
+        register_snapshot: Option<&R>,
+        base: Option<u64>,
     ) -> Result<T, Error> {
         Ok(match location {
+            ParameterLocation::Absolute(addy) => {
+                let memory = MemoryBlock::at(*addy);
+
+                memory.load(0)?
+            }
             ParameterLocation::Relative(o) => {
-                let memory = MemoryBlock::at(base);
+                let memory = MemoryBlock::at(base.ok_or(Error::RelativeButNoBase)?);
 
                 memory.load(*o)?
             }
-            ParameterLocation::Reg(reg) => T::from_u128(register_snapshot.acquire_value(reg)),
+            ParameterLocation::Reg(reg) => T::from_u128(
+                register_snapshot
+                    .as_ref()
+                    .ok_or(Error::RegisterButNoRegisterFile)?
+                    .acquire_value(reg),
+            ),
         })
     }
 
     pub fn commit_value<T: Copy + FromU128 + ToU128 + PartialEq, R: RegisterSnapshot>(
         value: T,
         location: &ParameterLocation,
-        register_snapshot: &mut R,
-        base: u64,
+        register_snapshot: Option<&mut R>,
+        base: Option<u64>,
     ) -> Result<(), Error> {
-        if Self::acquire_value::<T, R>(location, register_snapshot, base)? == value {
+        if Self::acquire_value::<T, R>(location, register_snapshot.as_deref(), base)? == value {
             return Ok(());
         }
 
         match location {
+            ParameterLocation::Absolute(addy) => {
+                let memory = MemoryBlock::at(*addy);
+
+                memory.store(0, value)?;
+            }
             ParameterLocation::Relative(o) => {
-                let memory = MemoryBlock::at(base);
+                let memory = MemoryBlock::at(base.ok_or(Error::RelativeButNoBase)?);
 
                 memory.store(*o, value)?;
             }
             ParameterLocation::Reg(reg) => {
-                register_snapshot.set_value(reg, value.to_u128());
+                register_snapshot
+                    .ok_or(Error::RegisterButNoRegisterFile)?
+                    .set_value(reg, value.to_u128());
             }
         }
 
         Ok(())
     }
 
-    pub fn acquire_cstr(location: &ParameterLocation, base: u64) -> Result<&'static CStr, Error> {
+    pub fn acquire_cstr(
+        location: &ParameterLocation,
+        base: Option<u64>,
+    ) -> Result<&'static CStr, Error> {
         match location {
+            ParameterLocation::Absolute(addy) => {
+                let memory = MemoryBlock::at(*addy);
+
+                Ok(memory.load_cstr(0)?)
+            }
             ParameterLocation::Relative(o) => {
-                let memory = MemoryBlock::at(base);
+                let memory = MemoryBlock::at(base.ok_or(Error::RelativeButNoBase)?);
 
                 Ok(memory.load_cstr(*o)?)
             }
@@ -424,14 +471,23 @@ impl Parameter {
         }
     }
 
-    pub fn commit_cstr(value: &CStr, location: &ParameterLocation, base: u64) -> Result<(), Error> {
+    pub fn commit_cstr(
+        value: &CStr,
+        location: &ParameterLocation,
+        base: Option<u64>,
+    ) -> Result<(), Error> {
         if Self::acquire_cstr(location, base)? == value {
             return Ok(());
         }
 
         match location {
+            ParameterLocation::Absolute(addy) => {
+                let memory = MemoryBlock::at(*addy);
+
+                memory.store_cstr(0, value)?;
+            }
             ParameterLocation::Relative(o) => {
-                let memory = MemoryBlock::at(base);
+                let memory = MemoryBlock::at(base.ok_or(Error::RelativeButNoBase)?);
 
                 memory.store_cstr(*o, value)?;
             }
@@ -639,6 +695,7 @@ pub mod parameterlocation_module {
     #[rhai_fn(global, get = "enum_type", pure)]
     pub fn get_type(paraml: &mut ParameterLocation) -> String {
         match paraml {
+            ParameterLocation::Absolute(_) => "Absolute".to_string(),
             ParameterLocation::Relative(_) => "Relative".to_string(),
             ParameterLocation::Reg(_) => "Reg".to_string(),
         }
@@ -647,12 +704,18 @@ pub mod parameterlocation_module {
     #[rhai_fn(global, get = "value", pure)]
     pub fn get_value(paraml: &mut ParameterLocation) -> Dynamic {
         match paraml {
+            ParameterLocation::Absolute(v) => Dynamic::from(*v as i64),
             ParameterLocation::Relative(v) => Dynamic::from(*v),
             ParameterLocation::Reg(register) => Dynamic::from(*register),
         }
     }
 
     // Constructors
+    #[allow(nonstandard_style)]
+    pub fn Absolute(value: i64) -> ParameterLocation {
+        ParameterLocation::Absolute(value as u64)
+    }
+
     #[allow(nonstandard_style)]
     pub fn Relative(value: i64) -> ParameterLocation {
         ParameterLocation::Relative(value)

@@ -77,8 +77,10 @@ pub enum Error {
     UnknownOpcode,
     #[error("Tried to cast Bits to an integer")]
     BitsCast,
-    #[error("Global agent not set, cannot call standalone RPC")]
-    NoGlobalAgent,
+    #[error("Cannot use relative addressing in a contextless Parameter")]
+    RelativeButNoBase,
+    #[error("Cannot use register addressing in a contextless Parameter")]
+    RegisterButNoRegisterFile,
 }
 
 impl<T> From<PoisonError<T>> for Error {

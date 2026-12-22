@@ -12,8 +12,6 @@ use crate::{
 
 pub use rtdbg_proc_macro::rpc;
 
-pub static DEFAULT_AGENT: Mutex<Option<Agent>> = Mutex::new(None);
-
 pub struct Script {
     pub script_id: ScriptId,
     pub agent: Agent,
@@ -26,12 +24,6 @@ pub struct Agent {
 }
 
 impl Agent {
-    pub fn set_default(&self) -> Result<(), Error> {
-        *DEFAULT_AGENT.lock()? = Some(self.clone());
-
-        Ok(())
-    }
-
     pub fn connect(pid: u32) -> Result<Agent, Error> {
         Ok(Agent {
             pid,
@@ -82,15 +74,15 @@ impl Agent {
         }
     }
 
-    pub fn call_rpc(
+    pub fn call_rpc<T: Into<String>>(
         &self,
         script_id: ScriptId,
-        name: String,
+        name: T,
         args: Vec<Value>,
     ) -> Result<Value, Error> {
         let req = Request::RunFunction {
             script_id,
-            function: name,
+            function: name.into(),
             arguments: args,
         };
 
